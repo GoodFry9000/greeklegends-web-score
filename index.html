@@ -65,6 +65,9 @@
   .row .side button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; width: 34px; height: 34px; }
   .row .info { grid-column: 2 / 3; font-size: 12.5px; color: var(--muted); }
   .row .notes { color: #92400e; }
+  .row .why { border: 1px solid #d6a96b; background: #fff7ea; color: #92400e; border-radius: 999px; width: 22px; height: 22px;
+    padding: 0; font-size: 13px; line-height: 1; vertical-align: middle; cursor: pointer; }
+  .row .whytext { margin-top: 4px; padding: 6px 8px; border-radius: 8px; background: #fff7ea; border: 1px solid #f0d3a8; color: #6b3b0a; }
   .row .text { margin-top: 4px; color: var(--ink); display: none; }
   .row.open .text { display: block; }
   .row.moved .title b { text-decoration: line-through; text-decoration-color: var(--bad); }
@@ -199,7 +202,12 @@ const T = {
     hint: "Пошук: введіть назву або номер, натисніть на карту (або Enter для першої) — пошук очиститься для наступної. Масть угорі показує всі її карти. Бонуси, штрафи та вибори карт (Афіна, Хірон, Гера, Геракл, Шолом...) рахуються автоматично — обирається найкращий варіант. Натисніть на назву карти в руці, щоб побачити її текст. ☠️ на карті — її можна скинути в Потойбіччя.",
     bonus: "Бонус", penalty: "Штраф",
     notes: { tag: (by, tag) => `+${tag} (${by})`, penaltyCleared: (by) => `штраф скасовано (${by})`,
-      cleared: (by) => `ознаки й бонус скасовано (${by})`, saved: (by) => `врятовано (${by})`, afterlife: (by) => `→ Потойбіччя (${by})` },
+      cleared: (by) => `ознаки й бонус скасовано (${by})`,
+    why: "Чому?",
+    whyCirce: (circe, clever, adders) => `${circe} діє на 2-му кроці кінця гри, раніше, ніж ознаки ДОДАЮТЬСЯ на 3-му кроці (${adders}). ` +
+      `Її зупиняє лише Герой, який уже ${clever}; ознака ${clever}, додана пізніше, приходить запізно. Додані ознаки з'являються, але скасований бонус не повертається.`,
+    whyLotus: (lotus, adders) => `${lotus} скасовує на 2-му кроці кінця гри, раніше, ніж ознаки ДОДАЮТЬСЯ на 3-му кроці (${adders}). ` +
+      `Додані ознаки з'являються, але скасовані бонус і штраф не повертаються.`, saved: (by) => `врятовано (${by})`, afterlife: (by) => `→ Потойбіччя (${by})` },
     error: "Не вдалося завантажити калькулятор",
     suits: { god: "Боги", hero: "Герої", item: "Предмети", location: "Локації", monster: "Чудовиська", quest: "Квести" },
     tags: { divine: "Божественне", aquatic: "Водне", plant: "Рослина", magic: "Магія", artistic: "Митець", clever: "Кмітливий",
@@ -222,7 +230,12 @@ const T = {
     hint: "Search: type a name or number and tap a card (or Enter for the first one); the search clears for the next card. A suit above lists all its cards. Bonuses, penalties and card choices (Athena, Chiron, Hera, Herakles, Helm...) are applied automatically with the best option. Tap a card name in the hand to see its text. ☠️ on a card: it may be discarded to the Afterlife.",
     bonus: "Bonus", penalty: "Penalty",
     notes: { tag: (by, tag) => `+${tag} (${by})`, penaltyCleared: (by) => `penalty cleared (${by})`,
-      cleared: (by) => `tags and bonus cleared (${by})`, saved: (by) => `kept alive (${by})`, afterlife: (by) => `→ Afterlife (${by})` },
+      cleared: (by) => `tags and bonus cleared (${by})`,
+    why: "Why?",
+    whyCirce: (circe, clever, adders) => `${circe} acts in step 2 of the endgame, before tags are ADDED in step 3 (${adders}). ` +
+      `Only a Hero that is already ${clever} stops her; ${clever} added later comes too late. Added tags still show, but the cleared bonus does not come back.`,
+    whyLotus: (lotus, adders) => `${lotus} clears in step 2 of the endgame, before tags are ADDED in step 3 (${adders}). ` +
+      `Added tags still show, but the cleared bonus and penalty do not come back.`, saved: (by) => `kept alive (${by})`, afterlife: (by) => `→ Afterlife (${by})` },
     error: "Could not load the calculator",
     suits: { god: "Gods", hero: "Heroes", item: "Items", location: "Locations", monster: "Monsters", quest: "Quests" },
     tags: { divine: "Divine", aquatic: "Aquatic", plant: "Plant", magic: "Magic", artistic: "Artistic", clever: "Clever",
@@ -235,7 +248,7 @@ let cards = [], byId = {};
 let st = load();
 let scores = {};          // player index -> last result
 let view = "player";      // player | results
-let suit = "", query = "", open = {};
+let suit = "", query = "", open = {}, why = {}; // why: the explanation of a clear, opened or closed by the player
 
 function newPlayer(name) { return { name: name || "", hand: [], dead: [] }; }
 function load() {
@@ -409,6 +422,15 @@ function row(id, s, inDead) {
   let tagHtml = tags.map((g) => `<span class="tag ${baseTags.has(g) ? "" : "add"}">${TAG_ICONS[g]} ${L.tags[g]}</span>`).join("");
   if (cleared) tagHtml += c.tags.map((g) => `<span class="tag gone">${TAG_ICONS[g]} ${L.tags[g]}</span>`).join("");
   const notes = ((s && s.notes) || []).map((n) => L.notes[n.kind](byId[n.by] ? cname(byId[n.by]) : "", L.tags[n.tag]));
+  const clr = ((s && s.notes) || []).find((n) => n.kind === "cleared" && byId[n.by]);
+  let whyText = "";
+  if (clr) {
+    const adders = ["GL04", "GL61", "GL66", "GL45"].map((x) => cname(byId[x])).join(", ");
+    whyText = clr.by === "GL21" ? L.notes.whyCirce(cname(byId[clr.by]), L.tags.clever, adders) : L.notes.whyLotus(cname(byId[clr.by]), adders);
+  }
+  const whyOpen = whyText && (why[id] ?? s.notes.some((n) => n.kind === "tag"));
+  const whyHtml = whyText ? ` <button class="why" data-w="${id}" title="${esc(whyText)}" aria-expanded="${!!whyOpen}" aria-label="${L.notes.why}">ⓘ</button>` +
+    (whyOpen ? `<div class="whytext">${esc(whyText)}</div>` : "") : "";
   const moved = s && s.dead && !inDead;
   const txt = cardText(c).split("\n").map(esc).join("<br>");
   return `<div class="row ${open[id] ? "open" : ""} ${moved ? "moved" : ""} ${inDead ? "dead" : ""}">` +
@@ -417,7 +439,7 @@ function row(id, s, inDead) {
     `<div class="side"><span class="calc">${calc}</span>` +
     `<button data-mv="${id}" title="${inDead ? L.toHandBtn : L.toDeadBtn}">${inDead ? "✋" : "☠️"}</button>` +
     `<button data-rm="${id}" title="${L.remove}">✕</button></div>` +
-    `<div class="info">${tagHtml}${notes.length ? `<div class="notes">${notes.map(esc).join(" · ")}</div>` : ""}` +
+    `<div class="info">${tagHtml}${notes.length ? `<div class="notes">${notes.map(esc).join(" · ")}${whyHtml}</div>` : ""}` +
     `<div class="text">${txt || "—"}</div></div></div>`;
 }
 
@@ -441,7 +463,7 @@ function renderResults() {
 
 // ---- events
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-p],[data-r],[data-m],[data-s],[data-c],[data-mv],[data-rm],[data-o],[data-l]");
+  const b = e.target.closest("[data-p],[data-r],[data-m],[data-s],[data-c],[data-mv],[data-rm],[data-o],[data-l],[data-w]");
   if (!b) return;
   const d = b.dataset;
   if (d.p !== undefined) { st.active = +d.p; view = "player"; save(); render(); }
@@ -452,6 +474,7 @@ document.addEventListener("click", (e) => {
   else if (d.mv) moveCard(d.mv);
   else if (d.rm) removeCard(d.rm);
   else if (d.o) { open[d.o] = !open[d.o]; render(); }
+  else if (d.w) { why[d.w] = b.getAttribute("aria-expanded") !== "true"; render(); }
   else if (d.l) { st.lang = d.l; save(); render(); }
 });
 // a picked card clears the search, the keyboard stays open for the next card
